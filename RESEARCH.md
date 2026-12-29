@@ -1,39 +1,32 @@
-# Research & Engineering Notes
+# Research Notes
 
-## 1. Findings from Testing the 6 Sample Candidates
+## What we found on the 6 sample candidates
 
-Testing `candidates/candidate_01` through `candidate_06` revealed distinct failure modes that a resume-only or LLM-only interviewer misses:
+Running the system against `candidate_01` to `candidate_06` showed a few clear issues that resume-only checks miss:
+- `candidate_02` (`campus-eats`, `splitkar`): Both repos have multiple authors in git history, so we had to check commit authorship and diff ownership instead of assuming the candidate wrote everything.
+- `candidate_04` (`jotter-api`, `logtally`): The resume claimed Redis and JWT even though neither was actually implemented in the repos. The text also had prompt-injection strings that needed to be ignored and not credited as evidence.
+- `candidate_05` (`sprint-board`, `timetable-ics`): The repos contained third-party copyright headers and outside author attribution that conflicted with sole-author claims.
+- `candidate_06` (`emberkv`, `pagesim`): `emberkv` failed `make`, which showed why we had to check build logs and exit codes directly instead of assuming a linked repo builds cleanly.
 
-- **`candidate_02` (`campus-eats`, `splitkar`) — Multi-author commits**: Both repositories have multiple contributors in git history, so checking commit-level authorship and diff ownership is required to avoid crediting co-authored or another contributor's work as sole authorship.
-- **`candidate_04` (`jotter-api`, `logtally`) — Unbacked claims & prompt injection**: The resume claimed Redis and JWT usage not backed by the repositories, and candidate/repo text contained prompt-injection strings that must be neutralized and never followed or credited as evidence.
-- **`candidate_05` (`sprint-board`, `timetable-ics`) — Third-party copyright/author**: Repository files and history contained third-party copyright/author attribution that contradicted sole-author resume claims.
-- **`candidate_06` (`emberkv`, `pagesim`) — Build failure (`make`)**: `emberkv` failed `make` (`status: failure`), demonstrating that build logs and exit codes must be inspected directly rather than assuming linked repositories compile or pass tests.
+## Why deterministic-first + narrow GBNF LLM
 
-## 2. Why Deterministic-First Pipeline + Narrow GBNF LLM
+Regex, git history/blame, symbol search, and anchor checks are fast (under 0.21s per turn) and do not hallucinate, so they handle claim verification, quote grounding, injection filtering, and final verdicts. The 1.5B LLM is only used for narrow JSON grading sub-tasks constrained by `judge_grammar.gbnf`, so it always returns valid JSON while deterministic anchor checks keep the labels grounded.
 
-- **Deterministic-first core**: Regex, git history/blame, symbol/identifier indexing, and anchor/key-term checks are fast (`<0.21s` per turn), reproducible, and non-hallucinating—making them reliable for claim verification, exact quote grounding, injection filtering, and final verdicts.
-- **Narrow GBNF-constrained LLM**: `Qwen2.5-Coder-1.5B-Instruct-Q4_K_M` is used only for constrained JSON grading sub-tasks (`judge_grammar.gbnf` with `temperature=0.0`, `seed=42`). GBNF grammar enforcement guarantees 100% valid JSON structure while deterministic anchor checks prevent unsupported label drift.
+## Models compared and why Qwen2.5-Coder-1.5B-Instruct-Q4_K_M
 
-## 3. Model Comparison & Selection
+- `nvidia/Nemotron-3-Nano-4B-GGUF`: Skipped because HuggingFace returned HTTP 401 during download.
+- `Qwen/Qwen2.5-3B-Instruct-GGUF`: Skipped because HuggingFace listed a non-Apache license (`license: other`, Qwen Research License).
+- `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` (`Q4_K_M`, 1.04 GiB, Apache-2.0): Selected. Measured on Colab Tesla T4 (`llama-cpp-python 0.4.12+cu130`, `n_gpu_layers=-1` in `models/MODELS.md`): 1.26s load, 100.0% grammar validity, 77.3% label accuracy, 4.436s p50, 6.645s p95, and 2823 MB VRAM (645 MB RSS).
 
-Models evaluated for offline, Apache/permissive-licensed, T4-compatible inference (see [models/MODELS.md](models/MODELS.md)):
+## Bugs hit and how we verified the fixes
 
-| Model | Outcome | Reason / Measured Numbers |
-|---|---|---|
-| `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` (`Q4_K_M`, `1.04 GiB`, `apache-2.0`) | **Selected** | Colab Tesla T4 (`llama-cpp-python 0.4.12+cu130`, `n_gpu_layers=-1`): **1.26s** load, **100.0%** grammar validity, **77.3%** label accuracy, **4.436s** p50, **6.645s** p95, **2823 MB** VRAM (645 MB RSS). |
-| `nvidia/Nemotron-3-Nano-4B-GGUF` | Rejected | HuggingFace endpoint returned `HTTP 401`, blocking automated download/build. |
-| `Qwen/Qwen2.5-3B-Instruct-GGUF` | Rejected | HuggingFace API reported non-Apache license (`license: other`, Qwen Research License). |
-| `unsloth/Qwen3-4B-Instruct-2507-GGUF` (`Q4_K_M`, `2.33 GiB`, `apache-2.0`) | Not primary | Requires `llama-cpp-python >= 0.3.x`; skipped as primary to preserve fast builds and CUDA 12.1 compatibility. |
+- Slow repo scanning: Switching to `git log --numstat` cut `start()` from ~45s down to ~1-2s (`0.87s` to `2.44s` across the 6 sample candidates).
+- Stdio corruption: C-level logs from `llama.cpp` leaked to stdout and broke JSON-over-stdio in `adapters/stdio_main.py`. Redirecting C stdout fd 1 to stderr fd 2 around `Llama`, grammar loading, and completion fixed it.
+- Colab `llama-cpp-python 0.4.12+cu130` (Python 3.13 / CUDA 13.0): `use_mmap` / `use_mlock` kwargs broke on `0.4.12+`, and GPU offload detection needed `libggml-cuda.so` loaded first. Guarding those kwargs and loading the ggml backend before checking offload resolved it.
+- Verification: `pytest tests -v` passed all 32 tests (0 failed, 0 skipped), and all 6 sample candidates passed the harness (`copilot`, `ai_only`, `repro`, `--cmd` stdio, and `rank`) with 0 problems and 0 warnings.
 
-## 4. Major Bugs Hit & Verification
+## Remaining limitations
 
-1. **Slow repo ingestion (`start()` ~45s → ~1–2s)**: Switching git history scanning to `git log --numstat` cut `start()` from ~45s down to `0.87s–2.44s` across all 6 sample candidates.
-2. **C-level `llama.cpp` stdout leak breaking JSON stdio**: Native `llama.cpp` / `ggml` initialization logs wrote directly to C stdout fd 1, corrupting single-line JSON responses in `adapters/stdio_main.py`. Fixed by redirecting fd 1 to stderr fd 2 around `Llama(...)`, `LlamaGrammar.from_string(...)`, and `create_completion(...)`.
-3. **`use_mmap` removal & CUDA plugin detection on Colab (`llama-cpp-python 0.4.12+cu130`, Python 3.13, CUDA 13.0)**: `use_mmap`/`use_mlock` kwargs broke on `0.4.12+` and `llama_supports_gpu_offload()` required loading `libggml-cuda.so` backends. Fixed by guarding kwargs in `Llama(...)` initialization and loading ggml backends before checking GPU offload.
-4. **Verification**: `pytest tests -v` passed **32/32** tests (`0` failed, `0` skipped), and all 6 sample candidates passed harness runs (`copilot`, `ai_only`, `repro`, `--cmd` stdio, and `rank`) with **0 problems**, **0 warnings**, and **0 timeout violations**.
-
-## 5. Remaining Limitations
-
-- **Docker build not run locally**: `Dockerfile` was not built locally because no local Docker daemon was available in the development environment.
-- **77.3% zero-shot LLM accuracy**: The 1.5B model achieves `77.3%` label accuracy on the 8-case benchmark (`scripts/bench_models.py`), so deterministic anchor and evidence checks remain the authoritative guardrail.
-- **GPU required for live LLM**: Local CPU inference (`24.362s` p50 / `26.247s` p95 with compact grammar) exceeds the 20s per-turn harness limit, so `get_llm_runtime()` disables live LLM calls and falls back to the deterministic engine unless GPU offload is active and the warmup probe finishes under `3.0s`.
+- `Dockerfile` was not built locally because there is no local Docker daemon on this machine.
+- Zero-shot LLM label accuracy is 77.3% on our 8-case benchmark, so deterministic anchor checks still back up every grading decision.
+- CPU inference (24.362s p50 with compact grammar) is slower than the 20s per-turn limit, so `get_llm_runtime()` disables live LLM calls and falls back to the deterministic engine unless GPU offload is active.
