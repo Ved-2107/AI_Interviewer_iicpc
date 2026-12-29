@@ -97,6 +97,8 @@ class LLMRunTime:
         try:
             import llama_cpp
             from llama_cpp import Llama
+            with _redirect_stdout_fd_to_stderr():
+                getattr(llama_cpp, "ggml_backend_load_all", lambda: None)()
             gpu_offload = bool(getattr(llama_cpp, "llama_supports_gpu_offload", lambda: True)())
             if self.config.require_fast_gpu and not gpu_offload:
                 _log("WARNING: llama_cpp GPU offload unavailable; skipping LLM to stay under 20s turn budget.")
