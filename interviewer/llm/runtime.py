@@ -97,10 +97,14 @@ class LLMRunTime:
         try:
             import llama_cpp
             from llama_cpp import Llama
-            with _redirect_stdout_fd_to_stderr():
-                getattr(llama_cpp, "ggml_backend_load_all", lambda: None)()
+            # Note: in llama-cpp-python 0.4+, libggml-cuda.so is loaded inside Llama(...),
+            # so llama_supports_gpu_offload() may return False until Llama(...) is constructed.
+            # If no CUDA backend library is bundled and GPU offload is already False, skip load
+            # when require_fast_gpu is set; otherwise construct Llama and verify probe latency.
+            lib_dir = Path(llama_cpp.__file__).resolve().parent / "lib"
+            has_cuda_plugin = (lib_dir / "libggml-cuda.so").is_file() or (lib_dir / "ggml-cuda.dll").is_file()
             gpu_offload = bool(getattr(llama_cpp, "llama_supports_gpu_offload", lambda: True)())
-            if self.config.require_fast_gpu and not gpu_offload:
+            if self.config.require_fast_gpu and not gpu_offload and not has_cuda_plugin:
                 _log("WARNING: llama_cpp GPU offload unavailable; skipping LLM to stay under 20s turn budget.")
                 return
             with _redirect_stdout_fd_to_stderr():
