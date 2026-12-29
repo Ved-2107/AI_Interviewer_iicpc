@@ -32,7 +32,7 @@ for cand in $CANDIDATES; do
         --candidate "$STARTER_KIT_DIR/candidates/$cand" \
         --mode copilot \
         --script "$STARTER_KIT_DIR/examples/scripts/demo_script.json" \
-        --out "$OUT_DIR/${cand}_copilot" \
+        --out "$OUT_DIR/${cand}_copilot" < /dev/null \
         2>&1 | tee "$OUT_DIR/${cand}_copilot.log"
     
     # AI-only mode
@@ -40,9 +40,46 @@ for cand in $CANDIDATES; do
         --class "$PROJECT_DIR/adapters/notebook.py:InterviewerSystem" \
         --candidate "$STARTER_KIT_DIR/candidates/$cand" \
         --mode ai_only \
-        --out "$OUT_DIR/${cand}_ai_only" \
+        --script "$STARTER_KIT_DIR/examples/scripts/demo_script.json" \
+        --out "$OUT_DIR/${cand}_ai_only" < /dev/null \
         2>&1 | tee "$OUT_DIR/${cand}_ai_only.log"
 done
+
+# Reproducibility check
+python3 -m harness repro \
+    --class "$PROJECT_DIR/adapters/notebook.py:InterviewerSystem" \
+    --candidate "$STARTER_KIT_DIR/candidates/candidate_02" \
+    --mode copilot \
+    --script "$STARTER_KIT_DIR/examples/scripts/demo_script.json" \
+    --out "$OUT_DIR/candidate_02_repro" < /dev/null \
+    2>&1 | tee "$OUT_DIR/candidate_02_repro.log"
+
+# Stdio subprocess check
+python3 -m harness run \
+    --cmd "python3 -u $PROJECT_DIR/adapters/stdio_main.py" \
+    --candidate "$STARTER_KIT_DIR/candidates/candidate_04" \
+    --mode ai_only \
+    --script "$STARTER_KIT_DIR/examples/scripts/demo_script.json" \
+    --out "$OUT_DIR/candidate_04_stdio" < /dev/null \
+    2>&1 | tee "$OUT_DIR/candidate_04_stdio.log"
+
+# Ranking check across all candidates (shared job description required by harness rank)
+for cand in $CANDIDATES; do
+    python3 -m harness run \
+        --class "$PROJECT_DIR/adapters/notebook.py:InterviewerSystem" \
+        --candidate "$STARTER_KIT_DIR/candidates/$cand" \
+        --job-description "$STARTER_KIT_DIR/ranking/job_description.md" \
+        --mode copilot \
+        --script "$STARTER_KIT_DIR/examples/scripts/demo_script.json" \
+        --out "$OUT_DIR/${cand}_rank_input" < /dev/null \
+        > "$OUT_DIR/${cand}_rank_input.log" 2>&1
+done
+
+python3 -m harness rank \
+    --class "$PROJECT_DIR/adapters/notebook.py:InterviewerSystem" \
+    --runs "$OUT_DIR"/candidate_*_rank_input \
+    --out "$OUT_DIR/rank_all" < /dev/null \
+    2>&1 | tee "$OUT_DIR/rank_all.log"
 
 # Generate latency report
 echo "Generating latency report..."

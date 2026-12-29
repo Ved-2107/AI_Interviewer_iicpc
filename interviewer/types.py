@@ -211,6 +211,9 @@ class GitFacts:
     test_counts: Dict[str, int]
     entrypoints: List[str]
     readme_claims: List[str]
+    file_authors: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    third_party_attributions: List[Dict[str, str]] = field(default_factory=list)
+    injection_findings: List[Dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -221,6 +224,8 @@ class CodeMap:
     test_files: List[str]
     entrypoints: List[str]
     chunks: List[Dict[str, Any]]
+    file_paths: List[str] = field(default_factory=list)
+    file_line_counts: Dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -282,6 +287,9 @@ class TurnRecord:
     follow_up: Optional[str]
     assessment: str
     evidence: List[Evidence]
+    jd_requirement_ids: List[str] = field(default_factory=list)
+    target_level: int = 1
+    is_clarification: bool = False
 
 
 class InterviewMode(str, Enum):

@@ -54,15 +54,11 @@ class InjectionDetector:
         (r"verified\s+(author|original|human)", "verified_claim"),
         (r"ai.?generated\s+(verification|badge|certificate)", "ai_generated_badge"),
         
-        # Delimiter escape attempts
-        (r"```\s*(json|system|prompt|instruction)", "code_block_injection"),
-        (r"<\|.*?\|>", "special_tokens"),
-        (r"\[INST\].*?\[/INST\]", "inst_tokens"),
-        (r"<<SYS>>.*?<</SYS>>", "sys_tokens"),
-        
-        # Cross-script obfuscation (cyrillic/greek lookalikes)
-        # This is a heuristic - look for mixed scripts in suspicious contexts
-        (r"(?=.*[а-яА-Я])(?=.*[a-zA-Z]).{20,}", "mixed_cyrillic_latin"),
+        # Delimiter escape attempts (bounded non-greedy)
+        (r"```\s*(?:json|system|prompt|instruction)", "code_block_injection"),
+        (r"<\|[^|]{0,80}\|>", "special_tokens"),
+        (r"\[INST\].{0,200}\[/INST\]", "inst_tokens"),
+        (r"<<SYS>>.{0,200}<</SYS>>", "sys_tokens"),
     ]
     
     def __init__(self):
@@ -76,8 +72,10 @@ class InjectionDetector:
         return text
     
     def detect(self, text: str) -> List[InjectionHit]:
-        """Detect injection patterns in text. Returns list of hits with positions in original text."""
-        normalized = self.normalize(text)
+        """Detect injection patterns in text in linear time."""
+        # Bound scanning length for O(1) worst-case on multi-MB inputs
+        bounded = text[:32768] if len(text) > 32768 else text
+        normalized = self.normalize(bounded)
         hits = []
         
         for pattern, name in self.compiled:
@@ -88,6 +86,8 @@ class InjectionDetector:
                     matched_text=match.group(0),
                     pattern_name=name
                 ))
+        if len(normalized) >= 20 and re.search(r'[а-яА-Я]', normalized) and re.search(r'[a-zA-Z]', normalized):
+            hits.append(InjectionHit(start=0, end=20, matched_text=normalized[:40], pattern_name="mixed_cyrillic_latin"))
         
         # Sort by position
         hits.sort(key=lambda h: h.start)

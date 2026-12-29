@@ -110,10 +110,19 @@ class IdentifierIndex:
                         "symbol_name": name,
                     })
         
-        # Also index identifiers from chunks
+        # Only index real code identifiers from source files (strip comments/strings so prose fluff never matches)
+        code_exts = ('.py', '.js', '.ts', '.jsx', '.tsx', '.java', '.cpp', '.cc', '.cxx', '.c', '.h', '.hpp', '.go', '.rs', '.sh')
+        comment_re = re.compile(r'#[^\n]*|//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'')
+        str_re = re.compile(r'"[^"\n]*"|\'[^\'\n]*\'')
         for chunk in code_map.chunks:
+            if chunk.get("is_doc"):
+                continue
+            fpath = chunk.get("file", "").lower()
+            if not fpath.endswith(code_exts):
+                continue
             content = chunk.get("content", "")
-            identifiers = re.findall(r'\b[a-zA-Z_][a-zA-Z0-9_]{2,}\b', content)
+            stripped = str_re.sub(' ', comment_re.sub(' ', content))
+            identifiers = re.findall(r'\b[a-zA-Z_][a-zA-Z0-9_]{2,}\b', stripped)
             for ident in set(identifiers):
                 self.index[ident.lower()].append({
                     "file": chunk["file"],
@@ -154,20 +163,26 @@ class RetrievalIndex:
         self.bm25.build(code_map.chunks)
         self.identifiers.build(code_map)
     
-    def search(self, query: str, top_k: int = 10) -> List[Dict[str, Any]]:
+    def search(self, query: str, top_k: int = 10, exclude_docs: bool = False) -> List[Dict[str, Any]]:
         """Combined search: BM25 + identifier matches."""
-        # Get BM25 results
-        bm25_results = self.bm25.search(query, top_k * 2)
-        
+        chunks = [c for c in self.code_map.chunks if not (exclude_docs and c.get("is_doc"))] if self.code_map else self.bm25.chunks
+        if exclude_docs and self.code_map:
+            temp_bm25 = BM25Index()
+            temp_bm25.build(chunks)
+            bm25_results = temp_bm25.search(query, top_k * 2)
+        else:
+            bm25_results = self.bm25.search(query, top_k * 2)
+
         # Extract identifiers from query
         query_idents = re.findall(r'\b[a-zA-Z_][a-zA-Z0-9_]{2,}\b', query)
-        ident_results = self.identifiers.find_related(query_idents, top_k)
-        
-        # Combine and deduplicate
+        ident_results = self.identifiers.find_related(query_idents, top_k * 2)
+
         combined = []
         seen = set()
-        
+
         for score, chunk in bm25_results:
+            if exclude_docs and chunk.get("is_doc"):
+                continue
             key = (chunk["file"], chunk["start_line"])
             if key not in seen:
                 seen.add(key)
@@ -179,13 +194,16 @@ class RetrievalIndex:
                     "content": chunk["content"][:500],
                     "source": "bm25",
                 })
-        
+
         for loc in ident_results:
+            fpath = loc["file"].lower()
+            if exclude_docs and (fpath.startswith("readme") or fpath.startswith("docs/") or fpath.endswith(".md") or fpath.startswith("license")):
+                continue
             key = (loc["file"], loc["start_line"])
             if key not in seen:
                 seen.add(key)
                 combined.append({
-                    "score": 1.0,  # High base score for exact identifier matches
+                    "score": 1.0,
                     "file": loc["file"],
                     "start_line": loc["start_line"],
                     "end_line": loc["end_line"],
@@ -193,7 +211,7 @@ class RetrievalIndex:
                     "source": "identifier",
                     "identifier": loc.get("symbol_name"),
                 })
-        
+
         combined.sort(key=lambda x: x["score"], reverse=True)
         return combined[:top_k]
     
