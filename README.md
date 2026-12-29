@@ -1,124 +1,85 @@
 # Evidence-Grounded AI Interviewer
 
-IICPC Winter AI Hackathon '26 - Track 1 Submission
+Submission for **IICPC Winter AI Hackathon 2026 — Asysment AI Interviewing Track**.
 
-## Overview
+This system verifies candidate resumes against their git repositories, generates a 10-question interview plan, grades candidate responses against repo-derived answer keys, and outputs grounded reports and rankings completely offline at runtime.
 
-This system screens candidate resumes against their git repositories, conducts evidence-grounded interviews, and produces verdicts with citations. It runs entirely locally with no network access at runtime.
+---
+
+## Verified Highlights
+
+- **Test Suite (`pytest tests -v`)**: `32 passed` in `119.19s` (unit, persona fairness, determinism, injection/adversarial, and ranking tests).
+- **Harness Validation**: All 6 sample candidates (`candidate_01`–`candidate_06`) pass `copilot`, `ai_only`, `repro`, `--cmd` stdio, and `rank` modes with `0` problems, `0` warnings, and `0` timeout violations (`start`: `0.87s–2.44s`, per-turn methods: `<0.21s`, `rank`: `0.45s`).
+- **Google Colab Tesla T4 GPU (`submission.ipynb`)**:
+  - Model: `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` (`qwen2.5-coder-1.5b-instruct-q4_k_m.gguf`, Apache-2.0, `1.04 GiB`).
+  - `run(InterviewerSystem())` with live T4 LLM: `exit code 0`, `0 problem(s)`, `0 warning(s)`.
+  - T4 GPU benchmark (`scripts/bench_models.py`, 8 cases): `1.26s` load, `100.0%` GBNF grammar validity, `77.3%` label accuracy, `4.436s` p50 latency, `6.645s` p95 latency, `2823 MB` VRAM, `645 MB` RSS.
+
+Detailed numbers are in [docs/LATENCY_REPORT.md](docs/LATENCY_REPORT.md), [models/MODELS.md](models/MODELS.md), and [lab_notebook/KNOWN_FAILURES.md](lab_notebook/KNOWN_FAILURES.md).
+
+---
 
 ## Quick Start
 
-### Prerequisites
+### 1. Google Colab / Kaggle (`submission.ipynb`)
+1. Open [submission.ipynb](submission.ipynb) in Google Colab (**Runtime → Change runtime type → T4 GPU**) or Kaggle (**GPU T4 x2**).
+2. Run the setup cells (clones repo if needed, installs CUDA `llama-cpp-python`, downloads and SHA-256 verifies the GGUF model, and runs the T4 warmup self-test).
+3. Ensure the starter kit (`harness/`, `candidates/`, `ranking/`) is mounted or extracted in `/content/`, then run the final cell (`run(InterviewerSystem())`).
 
-- Docker with NVIDIA Container Toolkit (for GPU)
-- Or Python 3.11+ with CUDA 12.1 (for local development)
-
-### Build Docker Image
-
+### 2. Local Harness (`--class` / `--cmd` / `rank`)
 ```bash
-docker build -t submission .
-```
-
-### Run with Harness (from starter kit directory)
-
-```bash
-# Class mode (notebook)
 cd /path/to/starter-kit
 PYTHONPATH=/path/to/ai-interviewer python3 -m harness run \
   --class /path/to/ai-interviewer/adapters/notebook.py:InterviewerSystem \
   --candidate candidates/candidate_01 \
-  --mode copilot
-
-# Docker mode
-cd /path/to/starter-kit
-python3 -m harness run \
-  --docker-image submission \
-  --gpus all \
-  --candidate candidates/candidate_01 \
-  --mode copilot
-
-# Stdin/stdout mode
-cd /path/to/starter-kit
-PYTHONPATH=/path/to/ai-interviewer python3 -m harness run \
-  --cmd "python3 /path/to/ai-interviewer/adapters/stdio_main.py" \
-  --candidate candidates/candidate_01 \
-  --mode copilot
+  --mode copilot \
+  --script examples/scripts/demo_script.json
 ```
 
-### Run Tests
-
+Stdio protocol check:
 ```bash
-# Unit tests
+PYTHONPATH=/path/to/ai-interviewer python3 -m harness run \
+  --cmd "python3 -u /path/to/ai-interviewer/adapters/stdio_main.py" \
+  --candidate candidates/candidate_04 \
+  --mode ai_only \
+  --script examples/scripts/demo_script.json
+```
+
+### 3. Docker
+```bash
+docker build -t submission .
+cd /path/to/starter-kit
+python3 -m harness run --docker-image submission --gpus all \
+  --candidate candidates/candidate_01 --mode copilot
+```
+
+### 4. Tests
+```bash
 cd /path/to/ai-interviewer
-python3 -m pytest tests/unit -v
-
-# Determinism tests
-python3 -m pytest tests/determinism -v
-
-# Synthetic candidate tests (after generating)
-python3 scripts/make_synth_candidates.py
-python3 -m pytest tests/personas -v
+STARTER_KIT_DIR=/path/to/starter-kit PYTHONPATH=. python3 -m pytest tests -v
 ```
 
-## Architecture
+---
 
+## Repository Layout
+
+```text
+├── adapters/
+│   ├── notebook.py         # Notebook/class entrypoint (InterviewerSystem)
+│   └── stdio_main.py       # Single-line JSON stdin/stdout entrypoint
+├── interviewer/
+│   ├── core.py             # 7-method InterviewerSystem + turn state machine
+│   ├── jd.py, resume.py    # JD requirement & resume claim parsing + PII firewall
+│   ├── repo/               # Git history/blame, symbol map, BM25/identifier index, build logs
+│   ├── verify.py           # Resume-vs-repo claim verification & authorship checks
+│   ├── plan.py, questions.py # 10-question plan & repo-grounded answer keys
+│   ├── judge.py            # Hybrid deterministic + GBNF-constrained LLM grading
+│   ├── trust/              # Prompt-injection detection & PII redaction
+│   ├── notes.py, verdict.py, rank.py # Live notes, verdict policy, candidate ranking
+│   └── llm/                # llama.cpp runtime, stdout fd isolation, GBNF grammars
+├── tests/                  # Unit, persona, determinism, and adversarial tests
+├── scripts/                # Model benchmark & full-sample harness runner
+├── Dockerfile              # Multi-stage CUDA 12.1 container (T4 sm_75)
+├── requirements.lock       # Pinned dependencies
+└── submission.ipynb        # Colab/Kaggle T4 notebook entrypoint
 ```
-interviewer/
-├── core.py           # InterviewerSystem: 7 methods + state machine
-├── types.py          # Dataclasses & TypedDicts (harness schemas)
-├── evidence.py       # Evidence builders + local validator
-├── resume.py         # Resume parsing + PII firewall
-├── jd.py             # Job description parsing
-├── repo/             # Repository analysis
-│   ├── gitfacts.py   # Git history, authors, blame
-│   ├── codemap.py    # File tree, symbols, AST
-│   ├── index.py      # BM25 + identifier index
-│   └── buildinfo.py  # Build log parsing
-├── verify.py         # Claim verification
-├── plan.py           # 10-question interview plan
-├── questions.py      # Question templates + answer keys
-├── judge.py          # Answer grading (deterministic + LLM)
-├── notes.py          # Live notes store
-├── verdict.py        # Levels, verdict policy, heuristics
-├── rank.py           # Deterministic ranking
-├── trust/            # Injection detection + PII redaction
-├── llm/              # llama.cpp runtime + grammars
-└── metrics.py        # Timing, RSS, VRAM
-```
-
-## Key Design Decisions
-
-- **D1**: Hybrid deterministic-first architecture (LLM only for narrow sub-tasks)
-- **D2**: Checklist grading with answer keys (no style/fluency scoring)
-- **D3**: Contradictions require code anchors
-- **D4**: Asymmetric verdict policy (Inconclusive over Not Author)
-- **D5**: Lexical + symbolic retrieval (no embeddings)
-- **D7**: Untrusted text in data blocks only, grammar-constrained LLM outputs
-- **D8**: PII firewall before any model input
-- **D12**: llama.cpp with GBNF grammars, greedy decoding, fixed seed
-- **D13**: Deterministic fallback for every LLM call
-
-## Heuristics Registry
-
-All heuristics declared in `report.heuristics` with raw values, thresholds, and sources:
-
-| ID | Signal | Threshold |
-|---|---|---|
-| H1 | Largest commit share | ≥0.80 & ≤3 commits |
-| H2 | Authorship share | <0.30 for "complete" claims |
-| H3 | Identity resolution | Handle match or single-author ≥0.5 |
-| H4 | Date window | >30 days outside claimed |
-| H5 | Test count tolerance | ≤20% relative diff |
-| H6 | Coverage pass | ≥0.60 |
-| H8 | Vagueness | 0 grounded tokens |
-| H9 | Injection hits | ≥1 |
-| H10 | AI-only stop | All areas covered or 2 failed attempts |
-| H11 | LLM timeout | 6 seconds |
-
-## Output Formats
-
-All methods return JSON matching harness schemas (see `docs/REPORT_FORMAT.md` in starter kit).
-
-## License
-
-Competition submission - see hackathon rules.
