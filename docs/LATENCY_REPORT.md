@@ -43,9 +43,13 @@ Every run below passed with **`valid: true`**, **`exit_code: 0`**, **`problems: 
 - **Result**: `valid: True`, `exit_code: 0`, `problems: []`, `warnings: []`, `violations: []`
 - **Timings**: `start: 4.625s`, `suggest mean: 0.078s`, `asked mean: 0.000s`, `record mean: 0.073s`, `notes mean: 0.078s`, `report: 0.078s`.
 
-## 3. Local LLM Benchmark (`scripts/bench_models.py`)
+## 3. Local & Colab T4 LLM Benchmark (`scripts/bench_models.py`)
 
-Evaluated `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` (`qwen2.5-coder-1.5b-instruct-q4_k_m.gguf`, `1,117,320,768` bytes, Apache-2.0, `llama-cpp-python 0.2.61` CPU `n_threads=4`):
+Evaluated `Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` (`qwen2.5-coder-1.5b-instruct-q4_k_m.gguf`, `1,117,320,768` bytes, Apache-2.0):
 
-- **Original grammar (`ws ::= [ \t\n\r]*`)**: `load: 1.65s`, `grammar_validity: 100.0%`, `label_accuracy: 77.3%`, `p50: 33.080s`, `p95: 42.134s`, `peak_rss: 1295 MB`.
-- **Compact whitespace grammar (`ws ::= [ ]?`)**: `load: 1.63s`, `grammar_validity: 100.0%`, `label_accuracy: 77.3%`, `p50: 24.362s`, `p95: 26.247s`, `peak_rss: 1267 MB`.
+- **Colab NVIDIA Tesla T4 (`15,360 MiB`, `llama-cpp-python 0.4.12+cu130`, `n_gpu_layers=-1`, compact grammar `ws ::= [ ]?`)**:
+  - `load: 1.26s`, `grammar_validity: 100.0%`, `label_accuracy: 77.3%`, `p50: 4.436s`, `p95: 6.645s`, `peak_vram: 2823 MB`, `peak_rss: 645 MB`.
+  - Colab Cell 3 (`get_llm_runtime()`): `1.04s` load, `0.66s` probe, `llama_supports_gpu_offload: True`, `LLM ready: True`.
+  - Colab Cell 4 (`run(InterviewerSystem())` on `candidate_01` `copilot` with live T4 LLM): `exit code 0`, `0 problem(s)`, `0 warning(s)` (59s total).
+- **Local CPU (`llama-cpp-python 0.2.61`, `n_threads=4`, original grammar `ws ::= [ \t\n\r]*`)**: `load: 1.65s`, `grammar_validity: 100.0%`, `label_accuracy: 77.3%`, `p50: 33.080s`, `p95: 42.134s`, `peak_rss: 1295 MB`.
+- **Local CPU (`llama-cpp-python 0.2.61`, `n_threads=4`, compact grammar `ws ::= [ ]?`)**: `load: 1.63s`, `grammar_validity: 100.0%`, `label_accuracy: 77.3%`, `p50: 24.362s`, `p95: 26.247s`, `peak_rss: 1267 MB`.

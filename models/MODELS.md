@@ -15,10 +15,11 @@
 
 Evaluated with `scripts/bench_models.py` (8 technical answer grading cases, GBNF `judge_grammar.gbnf`):
 
-| Variant / Configuration | Hardware | Load (s) | Grammar Valid | Label Acc | p50 (s) | p95 (s) | Peak RSS (MB) |
-|---|---|---|---|---|---|---|---|
-| `Qwen2.5-Coder-1.5B-Q4_K_M` (`ws ::= [ \t\n\r]*`) | Local CPU (`n_threads=4`, `n_gpu_layers=0`) | 1.65 | 100.0% | 77.3% | 33.080 | 42.134 | 1295 |
-| `Qwen2.5-Coder-1.5B-Q4_K_M` (`ws ::= [ ]?`) | Local CPU (`n_threads=4`, `n_gpu_layers=0`) | 1.63 | 100.0% | 77.3% | 24.362 | 26.247 | 1267 |
+| Variant / Configuration | Hardware | Load (s) | Grammar Valid | Label Acc | p50 (s) | p95 (s) | Peak VRAM (MB) | Peak RSS (MB) |
+|---|---|---|---|---|---|---|---|---|
+| `Qwen2.5-Coder-1.5B-Q4_K_M` (`ws ::= [ ]?`) | **Colab Tesla T4 (15,360 MiB, `0.4.12+cu130`, `n_gpu_layers=-1`)** | **1.26** | **100.0%** | **77.3%** | **4.436** | **6.645** | **2823** | **645** |
+| `Qwen2.5-Coder-1.5B-Q4_K_M` (`ws ::= [ ]?`) | Local CPU (`n_threads=4`, `n_gpu_layers=0`) | 1.63 | 100.0% | 77.3% | 24.362 | 26.247 | — | 1267 |
+| `Qwen2.5-Coder-1.5B-Q4_K_M` (`ws ::= [ \t\n\r]*`) | Local CPU (`n_threads=4`, `n_gpu_layers=0`) | 1.65 | 100.0% | 77.3% | 33.080 | 42.134 | — | 1295 |
 
 Notes on compared candidates:
 1. **`Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF` (`Q4_K_M`)** — **Selected**: `apache-2.0` license, verified SHA-256, 1.04 GiB footprint (fits easily within 16 GB T4 VRAM and 12 GB Colab RAM), 100.0% GBNF grammar compliance, 77.3% zero-shot label accuracy paired with deterministic verifier guardrails.
