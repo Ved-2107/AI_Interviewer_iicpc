@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import ctypes
 import hashlib
+import inspect
 import json
 import os
 import sys
@@ -107,19 +108,23 @@ class LLMRunTime:
             if self.config.require_fast_gpu and not gpu_offload and not has_cuda_plugin:
                 _log("WARNING: llama_cpp GPU offload unavailable; skipping LLM to stay under 20s turn budget.")
                 return
+            llama_kwargs = {
+                "model_path": self.config.model_path,
+                "n_ctx": self.config.n_ctx,
+                "n_threads": self.config.n_threads,
+                "n_batch": self.config.n_batch,
+                "n_gpu_layers": self.config.n_gpu_layers,
+                "seed": self.config.seed,
+                "verbose": self.config.verbose,
+            }
+            init_params = inspect.signature(Llama.__init__).parameters
+            if "use_mmap" in init_params:
+                llama_kwargs["use_mmap"] = True
+            if "use_mlock" in init_params:
+                llama_kwargs["use_mlock"] = False
             with _redirect_stdout_fd_to_stderr():
                 _suppress_llama_cpp_logs()
-                self.model = Llama(
-                    model_path=self.config.model_path,
-                    n_ctx=self.config.n_ctx,
-                    n_threads=self.config.n_threads,
-                    n_batch=self.config.n_batch,
-                    n_gpu_layers=self.config.n_gpu_layers,
-                    seed=self.config.seed,
-                    verbose=self.config.verbose,
-                    use_mmap=True,
-                    use_mlock=False,
-                )
+                self.model = Llama(**llama_kwargs)
             self.load_seconds = time.perf_counter() - t0
         except Exception as e:
             _log(f"WARNING: Failed to load model ({self.config.model_path}): {e}")
